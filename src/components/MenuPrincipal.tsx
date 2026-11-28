@@ -2768,10 +2768,17 @@ export const MainAppShell: React.FC<{
     );
   }
 
-  /* ===== EN MÓVIL / PWA iOS: ÁREA SEGURA Y ESPACIO PARA BARRA FLOTANTE ===== */
+  /* ===== EN MÓVIL / PWA iOS: ÁREA SEGURA SUPERIOR E INFERIOR ===== */
   const esOscuro = colors.BzBg.startsWith('#0') || colors.BzBg.startsWith('#1');
-  const bottomBarOffset = Math.max(insets.bottom, Platform.OS === 'web' ? 22 : 14);
-  const alturaReservadaNav = bottomBarOffset + 94;
+  const topSafeOffset =
+    Platform.OS === 'web'
+      ? ('max(env(safe-area-inset-top, 0px), 16px)' as any)
+      : insets.top;
+  const bottomBarOffset =
+    Platform.OS === 'web'
+      ? ('max(env(safe-area-inset-bottom, 0px), 12px)' as any)
+      : Math.max(insets.bottom, 12);
+  const alturaReservadaNav = Math.max(insets.bottom, 28) + 84;
 
   return (
     <View
@@ -2782,16 +2789,22 @@ export const MainAppShell: React.FC<{
     >
       <StatusBar barStyle={esOscuro ? 'light-content' : 'dark-content'} />
 
-      <View style={{ flex: 1, paddingBottom: alturaReservadaNav }}>
+      <View
+        style={{
+          flex: 1,
+          paddingTop: topSafeOffset,
+          paddingBottom: alturaReservadaNav,
+        }}
+      >
         {renderContenido()}
       </View>
 
       <View
         pointerEvents="box-none"
         style={{
-          position: 'absolute',
-          left: 10,
-          right: 10,
+          position: Platform.OS === 'web' ? ('fixed' as any) : 'absolute',
+          left: 12,
+          right: 12,
           bottom: bottomBarOffset,
           backgroundColor: 'transparent',
           zIndex: 50,

@@ -79,6 +79,14 @@ const TURNOS_BASE_DEFAULT: Record<DiaSemana, TurnoCodigo> = {
 const STORAGE_TURNOS_KEY = 'bz_turnos_por_empleado_v2';
 const STORAGE_PERMISOS_KEY = 'bz_permisos_equipo_v2';
 
+const normalizarRol = (rol?: string): string =>
+  (rol ?? '')
+    .toString()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+
 const HorariosContext = createContext<HorariosContextValue | null>(null);
 
 export const HorariosProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -109,7 +117,7 @@ export const HorariosProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch {}
   };
 
-  // Siempre deriva horariosBarberos y horariosCajeros de `empleados` (CatalogoConfigContext)
+  // Deriva horariosBarberos y horariosCajeros incluyendo Recepcionista / Recepción / Cajero / Encargado
   const { horariosBarberos, horariosCajeros } = useMemo(() => {
     const listaBarberos: HorarioSemanalEmpleado[] = [];
     const listaCajeros: HorarioSemanalEmpleado[] = [];
@@ -122,8 +130,9 @@ export const HorariosProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       vistos.add(key);
 
       const turnos = turnosPorNombre[key] || turnosPorNombre[emp.id] || { ...TURNOS_BASE_DEFAULT };
+      const rolNorm = normalizarRol(emp.rol);
 
-      if (emp.rol === 'Barbero') {
+      if (rolNorm.includes('barber')) {
         listaBarberos.push({
           empleadoId: emp.id,
           nombre: emp.nombre,
@@ -132,12 +141,16 @@ export const HorariosProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           sucursal: emp.sucursal || 'Olivete',
           turnos,
         });
-      } else if (emp.rol === 'Recepción/Caja' || emp.rol === 'Encargado') {
+      } else if (
+        rolNorm.includes('recep') ||
+        rolNorm.includes('caj') ||
+        rolNorm.includes('encarg')
+      ) {
         listaCajeros.push({
           empleadoId: emp.id,
           nombre: emp.nombre,
           rol: 'CAJERO',
-          rolSesion: emp.rol === 'Encargado' ? RolSesion.ENCARGADO : RolSesion.RECEPCION,
+          rolSesion: rolNorm.includes('encarg') ? RolSesion.ENCARGADO : RolSesion.RECEPCION,
           sucursal: emp.sucursal || 'Olivete',
           turnos,
         });
@@ -210,7 +223,7 @@ export const HorariosProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     sucursal: string;
   }) => {
     const id = datos.empleadoId || `emp-${Date.now()}`;
-    const esBarbero = datos.rol === RolSesion.BARBERO;
+    const esBarbero = normalizarRol(datos.rol).includes('barber');
     setExtrasManuales((prev) => {
       if (prev.some((e) => e.nombre.trim().toLowerCase() === datos.nombre.trim().toLowerCase())) {
         return prev;
@@ -235,7 +248,7 @@ export const HorariosProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         e.empleadoId === empleadoId
           ? {
               ...e,
-              rol: nuevoRol === RolSesion.BARBERO ? 'BARBERO' : 'CAJERO',
+              rol: normalizarRol(nuevoRol).includes('barber') ? 'BARBERO' : 'CAJERO',
               rolSesion: nuevoRol,
             }
           : e,

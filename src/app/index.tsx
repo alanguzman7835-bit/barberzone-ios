@@ -268,14 +268,51 @@ const LoginScreen: React.FC<{
   const [cargando, setCargando] = useState(false);
 
   const handleLogin = async () => {
-    if (!user.trim() || !password) {
-      setError('Ingresa tu usuario/teléfono y contraseña');
+    const identificador = user.trim();
+    if (!identificador || !password) {
+      setError('Ingresa tu nombre/teléfono y contraseña');
       return;
     }
     setCargando(true);
     setError(null);
     try {
-      const u = await RepositorioUsuarios.iniciarSesionAsync(user, password);
+      // 1. Intento estándar por usuario/teléfono
+      let u = await RepositorioUsuarios.iniciarSesionAsync(identificador, password);
+
+      // 2. Si no entró (ej. escribió su nombre "Moy"), buscar en Supabase por nombre o teléfono
+      if (!u) {
+        const soloNumeros = identificador.replace(/\D/g, '');
+        const { data } = await supabase
+          .from('usuarios')
+          .select('*')
+          .eq('contrasena', password);
+
+        const encontrado = (data ?? []).find((row: any) => {
+          if (row.activo === false) return false;
+          const nom = String(row.nombre ?? '').trim().toLowerCase();
+          const usr = String(row.usuario ?? '').trim().toLowerCase();
+          const q = identificador.toLowerCase();
+          return nom === q || usr === q || (soloNumeros.length >= 7 && usr === soloNumeros);
+        });
+
+        if (encontrado) {
+          u = {
+            id: encontrado.id,
+            usuario: encontrado.usuario,
+            nombre: encontrado.nombre,
+            iniciales: encontrado.iniciales || 'BZ',
+            contrasena: encontrado.contrasena,
+            pin: encontrado.pin || '',
+            rol: encontrado.rol as RolSesion,
+            sucursal: encontrado.sucursal || 'Olivete',
+            activo: encontrado.activo !== false,
+            comisionServicios: encontrado.comision_servicios ?? '',
+            comisionProductos: encontrado.comision_productos ?? '',
+          };
+          await sincronizarUsuariosDesdeSupabase().catch(() => {});
+        }
+      }
+
       if (u) onEnter(u);
       else setError('Usuario o contraseña incorrectos');
     } finally {
@@ -305,7 +342,7 @@ const LoginScreen: React.FC<{
             setUser(t);
             setError(null);
           }}
-          placeholder="Teléfono o usuario"
+          placeholder="Nombre o teléfono"
           leading={<PersonIcon color={colors.BzMuted} />}
         />
         <CampoContrasenaAnimado

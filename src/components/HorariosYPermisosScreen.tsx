@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { useBzTheme } from '../constants/BzTheme';
@@ -162,12 +162,25 @@ const construirDocumentoWordHtml = (
 
         <p style="font-size:11px;margin-top:14px;">
           <span style="background-color:#FFE5B4;color:#B45309;padding:2px 6px;font-weight:bold;">Naranja = Descanso</span>
-          &nbsp;&nbsp;
+            
           <span style="background-color:#D1FAE5;color:#065F46;padding:2px 6px;font-weight:bold;">Verde = Permiso</span>
         </p>
       </body>
     </html>
   `;
+};
+
+const construirMensajeWhatsApp = (
+  sucursal: string,
+  semana: string,
+  tituloGrupo: string,
+  lista: HorarioSemanalEmpleado[],
+): string => {
+  const lineas = lista.map((emp) => {
+    const detalle = DIAS_SEMANA.map((d) => `${d}: ${etiquetaCortaTurno(emp.turnos[d])}`).join(' | ');
+    return `*${emp.nombre}*\n${detalle}`;
+  });
+  return `*BARBERZONE · ${sucursal.toUpperCase()}*\n${tituloGrupo} (${semana})\n\n${lineas.join('\n\n')}`;
 };
 
 export const HorariosYPermisosScreen: React.FC<{
@@ -225,21 +238,50 @@ export const HorariosYPermisosScreen: React.FC<{
     listaPublicada: HorarioSemanalEmpleado[],
     semanaPublicada: string,
   ) => {
+    const sucursal = usuario.sucursal && usuario.sucursal !== 'Todas' ? usuario.sucursal : 'Olivete';
+    const esBarberos = grupo === 'BARBERO';
+    const tituloGrupo = esBarberos ? 'Horario Semanal · Barberos' : 'Horario Semanal · Cajeros';
+    const etiquetaColumna = esBarberos ? 'Barbero' : 'Cajero(a)';
+    const nombreArchivo = `Horario_${esBarberos ? 'Barberos' : 'Cajeros'}_${sucursal}.doc`;
+
+    const htmlWord = construirDocumentoWordHtml(
+      sucursal,
+      semanaPublicada,
+      tituloGrupo,
+      etiquetaColumna,
+      listaPublicada,
+    );
+
+    // 1. Navegador Web / PC: descarga el archivo .doc y abre WhatsApp Web
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof document !== 'undefined') {
+      try {
+        const blob = new Blob(['\ufeff', htmlWord], { type: 'application/msword;charset=utf-8' });
+        const url = window.URL.createObjectURL(blob);
+        const enlace = document.createElement('a');
+        enlace.href = url;
+        enlace.download = nombreArchivo;
+        document.body.appendChild(enlace);
+        enlace.click();
+        document.body.removeChild(enlace);
+        setTimeout(() => window.URL.revokeObjectURL(url), 1500);
+
+        const mensajeWa = encodeURIComponent(
+          construirMensajeWhatsApp(sucursal, semanaPublicada, tituloGrupo, listaPublicada),
+        );
+        window.open(`https://api.whatsapp.com/send?text=${mensajeWa}`, '_blank', 'noopener,noreferrer');
+
+        setAvisoEnvio(
+          `Word descargado (${nombreArchivo}) y WhatsApp abierto. Adjunta el archivo descargado en el chat del equipo.`,
+        );
+        return;
+      } catch {
+        setAvisoEnvio('Horario guardado en la app.');
+        return;
+      }
+    }
+
+    // 2. Celular (iOS / Android): guarda en caché y abre hoja nativa para compartir por WhatsApp
     try {
-      const sucursal = usuario.sucursal && usuario.sucursal !== 'Todas' ? usuario.sucursal : 'Olivete';
-      const esBarberos = grupo === 'BARBERO';
-      const tituloGrupo = esBarberos ? 'Horario Semanal · Barberos' : 'Horario Semanal · Cajeros';
-      const etiquetaColumna = esBarberos ? 'Barbero' : 'Cajero(a)';
-
-      const htmlWord = construirDocumentoWordHtml(
-        sucursal,
-        semanaPublicada,
-        tituloGrupo,
-        etiquetaColumna,
-        listaPublicada,
-      );
-
-      const nombreArchivo = `Horario_${esBarberos ? 'Barberos' : 'Cajeros'}_${sucursal}.doc`;
       const rutaArchivo = `${FileSystem.cacheDirectory}${nombreArchivo}`;
 
       await FileSystem.writeAsStringAsync(rutaArchivo, htmlWord, {
@@ -259,7 +301,11 @@ export const HorariosYPermisosScreen: React.FC<{
         `Horario de ${esBarberos ? 'Barberos' : 'Cajeros'} guardado y listo en Word (${nombreArchivo}).`,
       );
     } catch {
-      setAvisoEnvio('Horario guardado en la app (no se pudo abrir el menú de compartir archivo).');
+      const mensajeWa = encodeURIComponent(
+        construirMensajeWhatsApp(sucursal, semanaPublicada, tituloGrupo, listaPublicada),
+      );
+      Linking.openURL(`https://wa.me/?text=${mensajeWa}`).catch(() => {});
+      setAvisoEnvio('Horario guardado en la app y abierto en WhatsApp.');
     }
   };
 
@@ -300,8 +346,8 @@ export const HorariosYPermisosScreen: React.FC<{
 
   const abrirNuevoPermiso = () => {
     setPermisoEditandoId(null);
-    setEmpPermisoNombre(horariosBarberos[0]?.nombre ?? 'Carlos R.');
-    setEmpPermisoRol(RolSesion.BARBERO);
+    setEmpPermisoNombre(horariosBarberos[0]?.nombre ?? horariosCajeros[0]?.nombre ?? 'Personal');
+    setEmpPermisoRol(horariosBarberos[0] ? RolSesion.BARBERO : RolSesion.RECEPCION);
     setFechaPermiso('Hoy · Todo el día');
     setEsHoyPermiso(true);
     setTipoPermiso('Día completo');
@@ -628,7 +674,7 @@ export const HorariosYPermisosScreen: React.FC<{
                           fontWeight: '700',
                         }}
                       >
-                        {activosDia} {activosDia === 1 ? 'pers.' : 'pers.'}
+                        {activosDia} pers.
                       </Text>
                     </View>
                   );

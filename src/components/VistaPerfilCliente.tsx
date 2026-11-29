@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -38,32 +38,11 @@ type MovimientoItem = {
   monto: string;
 };
 
-const HISTORIAL_MOVIMIENTOS_DEMO: MovimientoItem[] = [
-  {
-    id: 'mov-1',
-    tipo: 'cita',
-    titulo: 'Corte de cabello',
-    detalle: 'Barbero: Carlos R. · Sucursal Olivete',
-    fecha: 'Hace 3 semanas',
-    monto: '$180',
-  },
-  {
-    id: 'mov-2',
-    tipo: 'compra',
-    titulo: 'Cera Mate BarberZone',
-    detalle: 'Compra en tienda · Sucursal Olivete',
-    fecha: 'Hace 3 semanas',
-    monto: '$220',
-  },
-  {
-    id: 'mov-3',
-    tipo: 'cita',
-    titulo: 'Corte + barba',
-    detalle: 'Barbero: Diego M. · Sucursal Olivete',
-    fecha: 'Hace 6 semanas',
-    monto: '$280',
-  },
-];
+const normalizar = (v?: string | null) =>
+  (v ?? '').toString().trim().toLowerCase();
+
+const soloDigitos = (v?: string | null) =>
+  (v ?? '').toString().replace(/\D/g, '');
 
 export const VistaPerfilCliente: React.FC<Props> = ({
   usuario,
@@ -77,41 +56,65 @@ export const VistaPerfilCliente: React.FC<Props> = ({
   const insets = useSafeAreaInsets();
   const [mostrarTema, setMostrarTema] = useState(false);
 
-  // Combina movimientos recientes activos (si los hay) con el historial
-  const movimientosRecientes: MovimientoItem[] = [
-    ...citasActivas.map((cita, idx) => {
-      const c = cita as Record<string, any>;
-      const nombreServicio =
-        typeof c.servicio === 'string'
-          ? c.servicio
-          : c.servicio?.titulo ?? c.servicio?.nombre ?? 'Servicio';
-      const nombreBarbero =
-        typeof c.barbero === 'string' ? c.barbero : c.barbero?.nombre ?? 'Asignado';
-      const cuando =
-        c.fechaHora ??
-        [c.fechaTexto ?? c.fechaISO, c.horaTexto ?? (c.hora24 != null ? `${c.hora24}:00` : '')]
-          .filter(Boolean)
-          .join(' · ');
+  const u = usuario as UsuarioBz & Record<string, any>;
+  const idUsuario = normalizar(u.id);
+  const nombreUsuario = normalizar(u.nombre);
+  const telefonoUsuario = soloDigitos(u.telefono ?? u.celular ?? u.phone);
 
-      return {
-        id: `cita-${cita.folio ?? idx}`,
-        tipo: 'cita' as const,
-        titulo: nombreServicio,
-        detalle: `Barbero: ${nombreBarbero} · Folio ${cita.folio}`,
-        fecha: cuando || 'Próxima cita',
-        monto: c.servicio?.precio ? `$${c.servicio.precio}` : 'Agendada',
-      };
-    }),
-    ...pedidosPendientes.map((ped) => ({
-      id: `ped-${ped.folio}`,
-      tipo: 'compra' as const,
-      titulo: `Pedido apartado (${ped.lineas.length} art.)`,
-      detalle: `Recoger en ${ped.sucursal} · Folio ${ped.folio}`,
-      fecha: ped.creadoEn || 'Pendiente',
-      monto: `$${ped.total}`,
-    })),
-    ...HISTORIAL_MOVIMIENTOS_DEMO,
-  ];
+  const perteneceAUsuario = (item: Record<string, any>) => {
+    const itemId = normalizar(item.clienteId ?? item.usuarioId ?? item.userId);
+    const itemNombre = normalizar(item.clienteNombre ?? item.cliente ?? item.nombreCliente);
+    const itemTel = soloDigitos(item.clienteTelefono ?? item.telefono ?? item.celular);
+
+    if (itemId && idUsuario) return itemId === idUsuario;
+    if (itemTel && telefonoUsuario) return itemTel === telefonoUsuario;
+    if (itemNombre && nombreUsuario) return itemNombre === nombreUsuario;
+    return false;
+  };
+
+  const movimientosRecientes: MovimientoItem[] = useMemo(() => {
+    const citasDelUsuario = (citasActivas ?? []).filter((cita) =>
+      perteneceAUsuario(cita as Record<string, any>)
+    );
+
+    const pedidosDelUsuario = (pedidosPendientes ?? []).filter((ped) =>
+      perteneceAUsuario(ped as Record<string, any>)
+    );
+
+    return [
+      ...citasDelUsuario.map((cita, idx) => {
+        const c = cita as Record<string, any>;
+        const nombreServicio =
+          typeof c.servicio === 'string'
+            ? c.servicio
+            : c.servicio?.titulo ?? c.servicio?.nombre ?? 'Servicio';
+        const nombreBarbero =
+          typeof c.barbero === 'string' ? c.barbero : c.barbero?.nombre ?? 'Asignado';
+        const cuando =
+          c.fechaHora ??
+          [c.fechaTexto ?? c.fechaISO, c.horaTexto ?? (c.hora24 != null ? `${c.hora24}:00` : '')]
+            .filter(Boolean)
+            .join(' · ');
+
+        return {
+          id: `cita-${cita.folio ?? idx}`,
+          tipo: 'cita' as const,
+          titulo: nombreServicio,
+          detalle: `Barbero: ${nombreBarbero} · Folio ${cita.folio}`,
+          fecha: cuando || 'Próxima cita',
+          monto: c.servicio?.precio ? `$${c.servicio.precio}` : 'Agendada',
+        };
+      }),
+      ...pedidosDelUsuario.map((ped) => ({
+        id: `ped-${ped.folio}`,
+        tipo: 'compra' as const,
+        titulo: `Pedido apartado (${ped.lineas.length} art.)`,
+        detalle: `Recoger en ${ped.sucursal} · Folio ${ped.folio}`,
+        fecha: ped.creadoEn || 'Pendiente',
+        monto: `$${ped.total}`,
+      })),
+    ];
+  }, [citasActivas, pedidosPendientes, idUsuario, nombreUsuario, telefonoUsuario]);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.BzBg }}>
@@ -158,7 +161,7 @@ export const VistaPerfilCliente: React.FC<Props> = ({
           </View>
         </View>
 
-        {/* 2. Historial de Movimientos */}
+        {/* 2. Historial de Movimientos exclusivo del cliente */}
         <View style={[styles.card, { backgroundColor: colors.BzCard, borderColor: colors.BzBorder }]}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
             <Text style={[BzTypography.label, { color: colors.BzMuted }]}>
@@ -169,36 +172,47 @@ export const VistaPerfilCliente: React.FC<Props> = ({
             </Pressable>
           </View>
 
-          {movimientosRecientes.map((mov, idx) => (
-            <View key={mov.id}>
-              {idx > 0 && (
-                <View style={{ height: 1, backgroundColor: colors.BzBorder, marginVertical: 10 }} />
-              )}
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <View
-                  style={{
-                    width: 8,
-                    height: 8,
-                    borderRadius: 4,
-                    backgroundColor: mov.tipo === 'cita' ? colors.BzText : colors.BzMuted,
-                  }}
-                />
-                <View style={{ flex: 1, gap: 2 }}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={{ color: colors.BzText, fontSize: 13, fontWeight: '500' }}>
-                      {mov.titulo}
-                    </Text>
-                    <Text style={{ color: colors.BzText, fontSize: 13, fontWeight: '600' }}>
-                      {mov.monto}
+          {movimientosRecientes.length === 0 ? (
+            <View style={{ paddingVertical: 14, alignItems: 'center', gap: 4 }}>
+              <Text style={{ color: colors.BzMuted, fontSize: 13 }}>
+                Aún no tienes citas ni compras registradas.
+              </Text>
+              <Text style={{ color: colors.BzMuted, fontSize: 11 }}>
+                Tus próximas citas y pedidos aparecerán aquí.
+              </Text>
+            </View>
+          ) : (
+            movimientosRecientes.map((mov, idx) => (
+              <View key={mov.id}>
+                {idx > 0 && (
+                  <View style={{ height: 1, backgroundColor: colors.BzBorder, marginVertical: 10 }} />
+                )}
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <View
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: 4,
+                      backgroundColor: mov.tipo === 'cita' ? colors.BzText : colors.BzMuted,
+                    }}
+                  />
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <Text style={{ color: colors.BzText, fontSize: 13, fontWeight: '500' }}>
+                        {mov.titulo}
+                      </Text>
+                      <Text style={{ color: colors.BzText, fontSize: 13, fontWeight: '600' }}>
+                        {mov.monto}
+                      </Text>
+                    </View>
+                    <Text style={{ color: colors.BzMuted, fontSize: 11 }}>
+                      {mov.detalle} · {mov.fecha}
                     </Text>
                   </View>
-                  <Text style={{ color: colors.BzMuted, fontSize: 11 }}>
-                    {mov.detalle} · {mov.fecha}
-                  </Text>
                 </View>
               </View>
-            </View>
-          ))}
+            ))
+          )}
         </View>
 
         {/* 3. Apariencia (Blanco / Negro) y Cerrar Sesión */}

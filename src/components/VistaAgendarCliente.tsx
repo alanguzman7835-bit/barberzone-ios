@@ -174,6 +174,9 @@ export type PedidoApartadoData = {
   total: number;
   sucursal: string;
   creadoEn: string;
+  clienteId?: string;
+  clienteNombre?: string;
+  clienteTelefono?: string;
 };
 
 type Props = {
@@ -292,7 +295,6 @@ async function subirFotoReferenciaASupabase(
     console.warn('[Error subiendo foto de referencia]:', e);
   }
 
-  // Respaldo Data URI si el bucket aún no tiene políticas públicas
   if (base64Respaldo) {
     return `data:image/jpeg;base64,${base64Respaldo}`;
   }
@@ -847,6 +849,23 @@ export function VistaAgendarCliente({
   const { height: altoPantalla } = useWindowDimensions();
 
   const sucursalLimpia = normalizarSucursal(sucursalNombre);
+  const nombreNorm = nombreCliente.trim().toLowerCase();
+
+  // Aísla las citas y pedidos exclusivamente para el cliente conectado
+  const citasDelCliente = useMemo(() => {
+    if (!nombreNorm) return citasActivas;
+    return citasActivas.filter(
+      (c) => (c.clienteNombre ?? '').trim().toLowerCase() === nombreNorm,
+    );
+  }, [citasActivas, nombreNorm]);
+
+  const pedidosDelCliente = useMemo(() => {
+    if (!nombreNorm) return pedidosPendientes;
+    return pedidosPendientes.filter((p) => {
+      const dueno = (p.clienteNombre ?? '').trim().toLowerCase();
+      return dueno !== '' && dueno === nombreNorm;
+    });
+  }, [pedidosPendientes, nombreNorm]);
 
   const [paso, setPaso] = useState<Paso>('hub');
 
@@ -900,7 +919,7 @@ export function VistaAgendarCliente({
   }, [servicios, imagenesServicios]);
 
   /* ----- Hub ----- */
-  const pendientes = useMemo(() => citasPendientesOrdenadas(citasActivas), [citasActivas]);
+  const pendientes = useMemo(() => citasPendientesOrdenadas(citasDelCliente), [citasDelCliente]);
   const claveInicial = pendientes[0]?.fechaISO ?? claveHoy();
   const [diaSel, setDiaSel] = useState<string>(claveInicial);
   const [mesVista, setMesVista] = useState<{ y: number; m: number }>(() => {
@@ -931,13 +950,13 @@ export function VistaAgendarCliente({
   const horarios = useMemo(() => {
     const horaActual = new Date().getHours();
     const bloqueadas = new Set(
-      citasActivas.filter((c) => c.fechaISO === diaElegido.key).map((c) => c.horaTexto),
+      citasDelCliente.filter((c) => c.fechaISO === diaElegido.key).map((c) => c.horaTexto),
     );
     return HORARIOS_BASE.filter((h) => !diaElegido.esHoy || h.hora24 > horaActual).map((h) => ({
       ...h,
       bloqueada: bloqueadas.has(h.label),
     }));
-  }, [diaElegido, citasActivas]);
+  }, [diaElegido, citasDelCliente]);
 
   useEffect(() => {
     if (paso !== 'formulario') return;
@@ -1007,7 +1026,7 @@ export function VistaAgendarCliente({
         if (ocupadoEnAgendaEquipo) return false;
 
         // 4. Verificar si el cliente actual ya reservó esa hora con ese barbero
-        const tomadoPorMisCitas = citasActivas.some(
+        const tomadoPorMisCitas = citasDelCliente.some(
           (c) =>
             c.barbero.id === b.id &&
             c.fechaISO === diaElegido.key &&
@@ -1035,7 +1054,7 @@ export function VistaAgendarCliente({
     servicioElegido,
     permisos,
     citasEquipo,
-    citasActivas,
+    citasDelCliente,
   ]);
 
   const puedeConfirmar = !!servicioElegido && !!barberoElegido && !!horaElegida && !confirmando;
@@ -1626,7 +1645,7 @@ export function VistaAgendarCliente({
      VISTA 1 · HUB DE AGENDA
      ================================================================= */
   const citasVisibles = verTodasCitas ? pendientes : pendientes.slice(0, 3);
-  const hayAlgoPendiente = pendientes.length > 0 || pedidosPendientes.length > 0;
+  const hayAlgoPendiente = pendientes.length > 0 || pedidosDelCliente.length > 0;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.BzBg }}>
@@ -1719,22 +1738,22 @@ export function VistaAgendarCliente({
 
               <View style={styles.seccionTitulo}>
                 <Text style={[BzTypography.label, { color: colors.BzMuted }]}>PRODUCTOS POR RECOGER</Text>
-                {pedidosPendientes.length > 0 && (
+                {pedidosDelCliente.length > 0 && (
                   <View style={[styles.contadorChip, { backgroundColor: colors.BzText }]}>
                     <Text style={{ color: colors.BzBg, fontSize: 10, fontWeight: '700' }}>
-                      {pedidosPendientes.length}
+                      {pedidosDelCliente.length}
                     </Text>
                   </View>
                 )}
               </View>
 
-              {pedidosPendientes.length === 0 ? (
+              {pedidosDelCliente.length === 0 ? (
                 <Text style={{ color: colors.BzMuted, fontSize: 12 }}>
                   No tienes productos apartados.
                 </Text>
               ) : (
                 <View style={{ gap: 14 }}>
-                  {pedidosPendientes.map((p) => (
+                  {pedidosDelCliente.map((p) => (
                     <FilaPedidoPendiente key={p.folio} pedido={p} onVerTicket={() => setTicketModal(p)} />
                   ))}
                 </View>
@@ -1745,7 +1764,7 @@ export function VistaAgendarCliente({
 
         <View style={{ marginTop: 16 }}>
           <CalendarioCitas
-            citas={citasActivas}
+            citas={citasDelCliente}
             diaSel={diaSel}
             onSelDia={setDiaSel}
             mes={mesVista}
